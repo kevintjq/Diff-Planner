@@ -1,5 +1,5 @@
 <launch>
-    <arg name="odom_topic" value="/ekf/ekf_odom"/>
+    <arg name="odom_topic" value="/mavros/local_position/odom"/>
     <arg name="drone_id"  value="0"/>
     <include file="$(find diff_planner)/launch/include/advanced_param_exp.xml">
         <arg name="odom_topic" value="$(arg odom_topic)"/>
