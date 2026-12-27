@@ -4,6 +4,8 @@ project(rviz_plugins)
 add_compile_options(-std=c++11)
 
 find_package(catkin REQUIRED COMPONENTS
+  nav_msgs
+  sensor_msgs
   roscpp
   rviz
   quadrotor_msgs
@@ -49,6 +51,8 @@ add_definitions(-DQT_NO_KEYWORDS)
 ## Here we specify the list of source files, including the output of
 ## the previous command which is stored in ``${MOC_FILES}``.
 set(SOURCE_FILES
+  src/grid_history.cpp
+  src/odometry_trail.cpp
   src/pose_tool.cpp
   src/goal_tool.cpp
   ${MOC_FILES}
@@ -61,11 +65,13 @@ include_directories(
   ${catkin_INCLUDE_DIRS}
 )
 
+find_library(RVIZ_DEFAULT_PLUGIN rviz_default_plugin HINTS ${rviz_LIBRARY_DIRS})
 add_library(${PROJECT_NAME} ${SOURCE_FILES})
 
-add_dependencies(${PROJECT_NAME} multi_map_server_generate_messages_cpp)
+add_dependencies(${PROJECT_NAME} ${catkin_EXPORTED_TARGETS})
 
 target_link_libraries(${PROJECT_NAME}
+    ${RVIZ_DEFAULT_PLUGIN}
     ${catkin_LIBRARIES}
     ${QT_LIBRARIES}
     )

@@ -1,4 +1,5 @@
 <launch>
-  <node name="rviz" pkg="rviz" type="rviz" args="-d $(find diff_planner)/launch/include/exp.rviz" required="true" />
+  <arg name="config" default="single_lio.rviz"/>
+  <node name="rviz" pkg="rviz" type="rviz" args="-d $(find diff_planner)/launch/include/$(arg config)" required="true" />
 </launch>
 

@@ -1,0 +1,173 @@
+#include <deque>
+#include <memory>
+
+#include <OgreSceneNode.h>
+#include <nav_msgs/Odometry.h>
+#include <pluginlib/class_list_macros.h>
+#include <rviz/display.h>
+#include <rviz/display_context.h>
+#include <rviz/ogre_helpers/axes.h>
+#include <rviz/ogre_helpers/billboard_line.h>
+#include <rviz/properties/bool_property.h>
+#include <rviz/properties/color_property.h>
+#include <rviz/properties/float_property.h>
+#include <rviz/properties/int_property.h>
+#include <rviz/properties/ros_topic_property.h>
+#include <rviz/validate_floats.h>
+
+namespace rviz_plugins
+{
+class OdometryTrail : public rviz::Display
+{
+public:
+  OdometryTrail()
+  {
+    topic_ = new rviz::RosTopicProperty("Topic", "", "nav_msgs/Odometry",
+        "Odometry source for both axes and trail.", this, &OdometryTrail::subscribe);
+    raw_ = new rviz::BoolProperty("Use Raw Pose", false,
+        "Use pose coordinates directly in the fixed frame, as Diff-Planner does. "
+        "Disable to transform the message frame using TF.", this, &OdometryTrail::reset);
+    show_axes_ = new rviz::BoolProperty("Show Axes", true, "Show the current pose.", this);
+    length_ = new rviz::FloatProperty("Axes Length", 0.5, "Length in metres.", this);
+    radius_ = new rviz::FloatProperty("Axes Radius", 0.065, "Radius in metres.", this);
+    show_path_ = new rviz::BoolProperty("Show Path", true, "Show the stored trail.", this);
+    color_ = new rviz::ColorProperty("Color", QColor(29, 108, 212), "Trail color.", this);
+    width_ = new rviz::FloatProperty("Line Width", 0.05, "Width in metres.", this);
+    keep_ = new rviz::IntProperty("Keep", 3000, "Maximum number of trail samples.", this);
+    keep_->setMin(2);
+    keep_->setMax(10000);
+    for (auto* size : {length_, radius_, width_})
+      size->setMin(0.001);
+    rviz::Property* controls[] = {show_axes_, length_, radius_, show_path_, color_, width_, keep_};
+    for (auto* property : controls)
+      property->connect(this, &OdometryTrail::refresh);
+  }
+
+  void setTopic(const QString& topic, const QString&) override { topic_->setValue(topic); }
+
+  void reset() override
+  {
+    rviz::Display::reset();
+    points_.clear();
+    if (line_)
+      line_->clear();
+    axes_.reset();
+  }
+
+private:
+  void onInitialize() override
+  {
+    line_.reset(new rviz::BillboardLine(scene_manager_, scene_node_));
+    line_->setMaxPointsPerLine(10000);
+  }
+
+  void onEnable() override { subscribe(); }
+  void onDisable() override
+  {
+    sub_.shutdown();
+    reset();
+  }
+  void fixedFrameChanged() override { reset(); }
+
+  void subscribe()
+  {
+    if (!initialized() || !isEnabled())
+      return;
+    sub_.shutdown();
+    reset();
+    if (topic_->getTopic().isEmpty())
+      return;
+    try
+    {
+      sub_ = update_nh_.subscribe(topic_->getTopicStd(), 5, &OdometryTrail::receive, this);
+      setStatus(rviz::StatusProperty::Warn, "Topic", "Waiting for odometry");
+    }
+    catch (const ros::Exception& e)
+    {
+      setStatus(rviz::StatusProperty::Error, "Topic", e.what());
+    }
+  }
+
+  void receive(const nav_msgs::Odometry::ConstPtr& msg)
+  {
+    const auto& pose = msg->pose.pose;
+    const auto& p = pose.position;
+    const auto& q = pose.orientation;
+    Ogre::Vector3 position(p.x, p.y, p.z);
+    Ogre::Quaternion orientation(q.w, q.x, q.y, q.z);
+    if (!rviz::validateFloats(pose) || orientation.Norm() < 1e-8)
+    {
+      setStatus(rviz::StatusProperty::Error, "Topic", "Invalid odometry pose");
+      return;
+    }
+    if (!raw_->getBool() &&
+        !context_->getFrameManager()->transform(msg->header, pose, position, orientation))
+    {
+      setStatus(rviz::StatusProperty::Error, "Topic", "No transform to the fixed frame");
+      return;
+    }
+    if (msg->header.stamp < last_stamp_ || msg->header.frame_id != frame_)
+      reset();
+    last_stamp_ = msg->header.stamp;
+    frame_ = msg->header.frame_id;
+    if (!axes_)
+    {
+      axes_.reset(new rviz::Axes(scene_manager_, scene_node_, length_->getFloat(), radius_->getFloat()));
+      axes_->getSceneNode()->setVisible(show_axes_->getBool());
+    }
+    orientation.normalise();
+    axes_->setPosition(position);
+    axes_->setOrientation(orientation);
+    // Sample by distance so a stationary vehicle does not consume the whole history.
+    if (points_.empty() || points_.back().distance(position) >= 0.03f)
+    {
+      points_.push_back(position);
+      redrawPath();
+    }
+    setStatus(rviz::StatusProperty::Ok, "Topic", QString::fromStdString(frame_));
+    queueRender();
+  }
+
+  void refresh()
+  {
+    if (!initialized())
+      return;
+    if (axes_)
+    {
+      axes_->set(length_->getFloat(), radius_->getFloat());
+      axes_->getSceneNode()->setVisible(show_axes_->getBool());
+    }
+    if (line_)
+      redrawPath();
+    queueRender();
+  }
+
+  void redrawPath()
+  {
+    while (points_.size() > static_cast<size_t>(keep_->getInt()))
+      points_.pop_front();
+    line_->clear();
+    if (!show_path_->getBool() || points_.size() < 2)
+      return;
+    line_->setLineWidth(width_->getFloat());
+    auto color = color_->getOgreColor();
+    color.a = 0.85f;
+    for (const auto& point : points_)
+      line_->addPoint(point, color);
+  }
+
+  rviz::RosTopicProperty* topic_;
+  rviz::BoolProperty *raw_, *show_axes_, *show_path_;
+  rviz::FloatProperty *length_, *radius_, *width_;
+  rviz::ColorProperty* color_;
+  rviz::IntProperty* keep_;
+  std::unique_ptr<rviz::Axes> axes_;
+  std::unique_ptr<rviz::BillboardLine> line_;
+  std::deque<Ogre::Vector3> points_;
+  ros::Time last_stamp_;
+  std::string frame_;
+  ros::Subscriber sub_;
+};
+}  // namespace rviz_plugins
+
+PLUGINLIB_EXPORT_CLASS(rviz_plugins::OdometryTrail, rviz::Display)
