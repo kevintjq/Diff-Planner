@@ -1,3 +1,4 @@
+#include <cmath>
 #include <deque>
 #include <memory>
 
@@ -5,6 +6,7 @@
 #include <QPointer>
 #include <nav_msgs/Odometry.h>
 #include <pluginlib/class_list_macros.h>
+#include <rviz/default_plugin/view_controllers/orbit_view_controller.h>
 #include <rviz/display.h>
 #include <rviz/display_context.h>
 #include <rviz/ogre_helpers/axes.h>
@@ -17,7 +19,6 @@
 #include <rviz/properties/tf_frame_property.h>
 #include <rviz/properties/vector_property.h>
 #include <rviz/validate_floats.h>
-#include <rviz/view_controller.h>
 #include <rviz/view_manager.h>
 
 namespace rviz_plugins
@@ -35,6 +36,9 @@ public:
     follow_ = new rviz::BoolProperty("Follow UAV", false,
         "Center the Orbit view on the UAV, then follow its position. Pan to offset the view. "
         "Use the fixed frame as Target Frame.", this, [this] { followed_focal_.clear(); });
+    follow_yaw_ = new rviz::BoolProperty("Follow Yaw", true,
+        "Rotate with the UAV heading while Follow UAV is enabled. Drag to adjust the viewing angle.",
+        this);
     show_axes_ = new rviz::BoolProperty("Show Axes", true, "Show the current pose.", this);
     length_ = new rviz::FloatProperty("Axes Length", 0.5, "Length in metres.", this);
     radius_ = new rviz::FloatProperty("Axes Radius", 0.065, "Radius in metres.", this);
@@ -83,7 +87,7 @@ private:
     if (!follow_->getBool() || !axes_)
       return;
 
-    auto* view = context_->getViewManager()->getCurrent();
+    auto* view = dynamic_cast<rviz::OrbitViewController*>(context_->getViewManager()->getCurrent());
     if (!view || view->getClassId() != "rviz/Orbit")
     {
       followed_focal_.clear();
@@ -97,16 +101,33 @@ private:
       return;
     }
 
-    // Center once, then preserve manual panning without touching Orbit's angles or distance.
     const auto& position = axes_->getPosition();
+    auto heading = axes_->getOrientation().xAxis();
+    heading.z = 0;
     if (followed_focal_ != focal)
     {
       followed_focal_ = focal;
       focal->setVector(position);
     }
-    else if (position != last_follow_position_)
-      focal->setVector(position + (focal->getVector() - last_follow_position_));
+    else
+    {
+      auto offset = focal->getVector() - last_follow_position_;
+      // The signed turn of the horizontal body X axis stays continuous across +/- pi.
+      float turn = 0;
+      if (follow_yaw_->getBool() && !heading.isZeroLength() && !last_heading_.isZeroLength())
+        turn = std::atan2(last_heading_.crossProduct(heading).z, last_heading_.dotProduct(heading));
+      if (turn != 0)
+      {
+        // Orbit::yaw subtracts its argument; inverted views reverse that convention.
+        const bool inverted = view->subProp("Invert Z Axis")->getValue().toBool();
+        view->yaw(inverted ? turn : -turn);
+        offset = Ogre::Quaternion(Ogre::Radian(turn), Ogre::Vector3::UNIT_Z) * offset;
+      }
+      if (position != last_follow_position_ || turn != 0)
+        focal->setVector(position + offset);
+    }
     last_follow_position_ = position;
+    last_heading_ = heading;
   }
 
   void subscribe()
@@ -197,9 +218,10 @@ private:
   }
 
   rviz::RosTopicProperty* topic_;
-  rviz::BoolProperty *raw_, *follow_, *show_axes_, *show_path_;
+  rviz::BoolProperty *raw_, *follow_, *follow_yaw_, *show_axes_, *show_path_;
   QPointer<rviz::VectorProperty> followed_focal_;
   Ogre::Vector3 last_follow_position_;
+  Ogre::Vector3 last_heading_;
   rviz::FloatProperty *length_, *radius_, *width_;
   rviz::ColorProperty* color_;
   rviz::IntProperty* keep_;

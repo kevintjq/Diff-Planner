@@ -35,6 +35,7 @@ Visualization Manager:
       Topic: /mavros/local_position/odom
       Use Raw Pose: true
       Follow UAV: true
+      Follow Yaw: true
       Show Axes: true
       Axes Length: 0.5
       Axes Radius: 0.065
