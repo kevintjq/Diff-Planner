@@ -2,6 +2,7 @@
 #include <memory>
 
 #include <OgreSceneNode.h>
+#include <QPointer>
 #include <nav_msgs/Odometry.h>
 #include <pluginlib/class_list_macros.h>
 #include <rviz/display.h>
@@ -13,7 +14,11 @@
 #include <rviz/properties/float_property.h>
 #include <rviz/properties/int_property.h>
 #include <rviz/properties/ros_topic_property.h>
+#include <rviz/properties/tf_frame_property.h>
+#include <rviz/properties/vector_property.h>
 #include <rviz/validate_floats.h>
+#include <rviz/view_controller.h>
+#include <rviz/view_manager.h>
 
 namespace rviz_plugins
 {
@@ -27,6 +32,9 @@ public:
     raw_ = new rviz::BoolProperty("Use Raw Pose", false,
         "Use pose coordinates directly in the fixed frame, as Diff-Planner does. "
         "Disable to transform the message frame using TF.", this, &OdometryTrail::reset);
+    follow_ = new rviz::BoolProperty("Follow UAV", false,
+        "Center the Orbit view on the UAV, then follow its position. Pan to offset the view. "
+        "Use the fixed frame as Target Frame.", this, [this] { followed_focal_.clear(); });
     show_axes_ = new rviz::BoolProperty("Show Axes", true, "Show the current pose.", this);
     length_ = new rviz::FloatProperty("Axes Length", 0.5, "Length in metres.", this);
     radius_ = new rviz::FloatProperty("Axes Radius", 0.065, "Radius in metres.", this);
@@ -52,6 +60,7 @@ public:
     if (line_)
       line_->clear();
     axes_.reset();
+    followed_focal_.clear();
   }
 
 private:
@@ -68,6 +77,37 @@ private:
     reset();
   }
   void fixedFrameChanged() override { reset(); }
+
+  void update(float, float) override
+  {
+    if (!follow_->getBool() || !axes_)
+      return;
+
+    auto* view = context_->getViewManager()->getCurrent();
+    if (!view || view->getClassId() != "rviz/Orbit")
+    {
+      followed_focal_.clear();
+      return;
+    }
+    auto* target = dynamic_cast<rviz::TfFrameProperty*>(view->subProp("Target Frame"));
+    auto* focal = dynamic_cast<rviz::VectorProperty*>(view->subProp("Focal Point"));
+    if (!target || target->getFrame() != fixed_frame_ || !focal)
+    {
+      followed_focal_.clear();
+      return;
+    }
+
+    // Center once, then preserve manual panning without touching Orbit's angles or distance.
+    const auto& position = axes_->getPosition();
+    if (followed_focal_ != focal)
+    {
+      followed_focal_ = focal;
+      focal->setVector(position);
+    }
+    else if (position != last_follow_position_)
+      focal->setVector(position + (focal->getVector() - last_follow_position_));
+    last_follow_position_ = position;
+  }
 
   void subscribe()
   {
@@ -157,7 +197,9 @@ private:
   }
 
   rviz::RosTopicProperty* topic_;
-  rviz::BoolProperty *raw_, *show_axes_, *show_path_;
+  rviz::BoolProperty *raw_, *follow_, *show_axes_, *show_path_;
+  QPointer<rviz::VectorProperty> followed_focal_;
+  Ogre::Vector3 last_follow_position_;
   rviz::FloatProperty *length_, *radius_, *width_;
   rviz::ColorProperty* color_;
   rviz::IntProperty* keep_;

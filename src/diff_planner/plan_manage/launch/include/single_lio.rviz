@@ -10,6 +10,11 @@ Panels:
         - /drone01/Mapping1
       Splitter Ratio: 0.43611112236976624
     Tree Height: 539
+  - Class: rviz/Views
+    Expanded:
+      - /Current View1
+    Name: Views
+    Splitter Ratio: 0.5
 Preferences:
   PromptSaveOnExit: true
 Toolbars:
@@ -29,6 +34,7 @@ Visualization Manager:
       Name: UAV Odometry
       Topic: /mavros/local_position/odom
       Use Raw Pose: true
+      Follow UAV: true
       Show Axes: true
       Axes Length: 0.5
       Axes Radius: 0.065
